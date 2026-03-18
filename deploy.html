@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Deploy GangsterChef — Cronos Gangsters</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.9.0/ethers.umd.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#0a0a0a;color:#e8e0d0;font-family:sans-serif;padding:16px;min-height:100vh}
+h1{font-size:22px;color:#d4a017;margin-bottom:4px}
+.sub{color:#7a7060;font-size:12px;margin-bottom:18px}
+.card{background:#111;border:1px solid #2a2a2a;border-radius:14px;padding:20px;margin-bottom:14px}
+label{font-size:11px;color:#7a7060;letter-spacing:1px;text-transform:uppercase;display:block;margin-bottom:5px;margin-top:12px}
+input{width:100%;background:#1a1a1a;border:1px solid #2a2a2a;color:#e8e0d0;border-radius:8px;padding:12px;font-size:13px;outline:none;font-family:monospace}
+input:focus{border-color:#d4a017}
+.btn{width:100%;border:none;border-radius:12px;padding:16px;font-size:17px;font-weight:700;cursor:pointer;margin-top:14px;letter-spacing:1px}
+.btn-gold{background:linear-gradient(135deg,#d4a017,#b8860b);color:#000}
+.btn-green{background:linear-gradient(135deg,#27ae60,#1e8449);color:#fff;display:none}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.status{border-radius:10px;padding:14px;margin-top:12px;font-size:13px;line-height:1.8;display:none;border:1px solid #2a2a2a}
+.status.show{display:block}
+.success{border-color:#27ae60;background:rgba(39,174,96,0.08)}
+.error{border-color:#c0392b;background:rgba(192,57,43,0.08)}
+.loading{border-color:#d4a017;background:rgba(212,160,23,0.06)}
+.result{border:2px solid #27ae60;border-radius:12px;padding:16px;margin-top:14px;display:none}
+.result.show{display:block}
+.result-label{font-size:11px;color:#27ae60;letter-spacing:2px;margin-bottom:8px}
+.result-addr{font-family:monospace;font-size:13px;color:#d4a017;word-break:break-all;margin-bottom:12px}
+.copy-btn{width:100%;background:rgba(212,160,23,0.15);border:1px solid rgba(212,160,23,0.4);color:#d4a017;border-radius:8px;padding:10px;font-size:14px;font-weight:700;cursor:pointer;margin-bottom:10px}
+.next-steps{font-size:12px;color:#7a7060;line-height:2}
+.next-steps b{color:#e8e0d0}
+.wallet-row{display:none;justify-content:space-between;align-items:center;background:#1a1a1a;border-radius:8px;padding:10px 14px;margin-bottom:14px}
+.wallet-row.show{display:flex}
+.wallet-addr{font-family:monospace;font-size:12px;color:#d4a017}
+.net-ok{font-size:11px;color:#27ae60;background:rgba(39,174,96,0.12);border:1px solid rgba(39,174,96,0.3);border-radius:5px;padding:3px 8px}
+.net-bad{font-size:11px;color:#c0392b;background:rgba(192,57,43,0.12);border:1px solid rgba(192,57,43,0.3);border-radius:5px;padding:3px 8px}
+.spinner{display:inline-block;width:14px;height:14px;border:2px solid rgba(212,160,23,0.2);border-top-color:#d4a017;border-radius:50%;animation:spin .7s linear infinite;vertical-align:middle;margin-right:6px}
+@keyframes spin{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+
+<div class="card">
+  <h1>🔫 Deploy GangsterChef</h1>
+  <div class="sub">One-tap deploy to Cronos Mainnet — no Remix needed</div>
+
+  <div class="wallet-row" id="walletRow">
+    <div class="wallet-addr" id="walletAddr"></div>
+    <div id="netBadge"></div>
+  </div>
+
+  <label>$GANG Token Address</label>
+  <input id="gangAddr" value="0x23E1D61FbA6Df8F61805059A5f52eFbb1f5613c7" readonly/>
+
+  <label>GANG Rewards Per Block</label>
+  <input id="gpb" value="1000000000000000000"/>
+  <div style="font-size:11px;color:#7a7060;margin-top:3px">= 1 GANG per block (~5 sec on Cronos)</div>
+
+  <button class="btn btn-gold" id="connectBtn" onclick="go()">🔌 CONNECT &amp; DEPLOY</button>
+  <button class="btn btn-green" id="deployBtn" onclick="deploy()">🚀 DEPLOY NOW — CONFIRM IN WALLET</button>
+
+  <div class="status" id="status"></div>
+
+  <div class="result" id="result">
+    <div class="result-label">✅ GANGSTERCHEF DEPLOYED!</div>
+    <div class="result-addr" id="deployedAddr"></div>
+    <button class="copy-btn" onclick="copyAddr()">📋 COPY CONTRACT ADDRESS</button>
+    <div class="next-steps">
+      <b>Step 1:</b> Open your index.html → find <b>CHEF: null</b> → replace null with this address in quotes<br>
+      <b>Step 2:</b> Send <b>300,000,000 GANG</b> to this contract address for farm rewards<br>
+      <b>Step 3:</b> Call <b>addPool()</b> on CronoScan for each of your 14 farms
+    </div>
+  </div>
+</div>
+
+<script>
+let provider, signer, compiledBytecode;
+
+const ABI = ["constructor(address _gangToken, uint256 _gangPerBlock, uint256 _startBlock)"];
+
+const SOURCE = `// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+interface IERC20 {
+    function totalSupply() external view returns (uint256);
+    function balanceOf(address account) external view returns (uint256);
+    function transfer(address to, uint256 amount) external returns (bool);
+    function allowance(address owner, address spender) external view returns (uint256);
+    function approve(address spender, uint256 amount) external returns (bool);
+    function transferFrom(address from, address to, uint256 amount) external returns (bool);
+}
+contract GangsterChef {
+    address public owner;
+    modifier onlyOwner() { require(msg.sender == owner, "Not owner"); _; }
+    struct PoolInfo {
+        address lpToken;
+        uint256 allocPoint;
+        uint256 lastRewardBlock;
+        uint256 accGangPerShare;
+        uint256 totalStaked;
+        bool isActive;
+        string name;
+    }
+    struct UserInfo {
+        uint256 amount;
+        uint256 rewardDebt;
+        uint256 pendingHarvest;
+    }
+    IERC20 public gangToken;
+    uint256 public gangPerBlock;
+    uint256 public startBlock;
+    uint256 public totalAllocPoint;
+    PoolInfo[] public poolInfoArr;
+    mapping(uint256 => mapping(address => UserInfo)) public userInfoMap;
+    event Deposit(address indexed user, uint256 indexed pid, uint256 amount);
+    event Withdraw(address indexed user, uint256 indexed pid, uint256 amount);
+    event Harvest(address indexed user, uint256 indexed pid, uint256 amount);
+    event EmergencyWithdraw(address indexed user, uint256 indexed pid, uint256 amount);
+    event PoolAdded(uint256 pid, address lpToken, uint256 allocPoint, string name);
+    constructor(address _gangToken, uint256 _gangPerBlock, uint256 _startBlock) {
+        owner = msg.sender;
+        gangToken = IERC20(_gangToken);
+        gangPerBlock = _gangPerBlock;
+        startBlock = _startBlock == 0 ? block.number : _startBlock;
+    }
+    function poolLength() external view returns (uint256) { return poolInfoArr.length; }
+    function poolInfo(uint256 _pid) external view returns (address,uint256,uint256,uint256,uint256,bool,string memory) {
+        PoolInfo storage p = poolInfoArr[_pid];
+        return (p.lpToken, p.allocPoint, p.lastRewardBlock, p.accGangPerShare, p.totalStaked, p.isActive, p.name);
+    }
+    function userInfo(uint256 _pid, address _user) external view returns (uint256,uint256,uint256) {
+        UserInfo storage u = userInfoMap[_pid][_user];
+        return (u.amount, u.rewardDebt, u.pendingHarvest);
+    }
+    function pendingGang(uint256 _pid, address _user) external view returns (uint256) {
+        PoolInfo storage pool = poolInfoArr[_pid];
+        UserInfo storage user = userInfoMap[_pid][_user];
+        uint256 accGPS = pool.accGangPerShare;
+        if (block.number > pool.lastRewardBlock && pool.totalStaked > 0 && pool.isActive) {
+            uint256 blocks = block.number - pool.lastRewardBlock;
+            uint256 reward = (blocks * gangPerBlock * pool.allocPoint) / totalAllocPoint;
+            accGPS += (reward * 1e12) / pool.totalStaked;
+        }
+        return (user.amount * accGPS) / 1e12 - user.rewardDebt;
+    }
+    function _updatePool(uint256 _pid) internal {
+        PoolInfo storage pool = poolInfoArr[_pid];
+        if (block.number <= pool.lastRewardBlock || !pool.isActive) return;
+        if (pool.totalStaked == 0) { pool.lastRewardBlock = block.number; return; }
+        uint256 blocks = block.number - pool.lastRewardBlock;
+        uint256 reward = (blocks * gangPerBlock * pool.allocPoint) / totalAllocPoint;
+        pool.accGangPerShare += (reward * 1e12) / pool.totalStaked;
+        pool.lastRewardBlock = block.number;
+    }
+    function deposit(uint256 _pid, uint256 _amount) external {
+        PoolInfo storage pool = poolInfoArr[_pid];
+        UserInfo storage user = userInfoMap[_pid][msg.sender];
+        require(pool.isActive, "Pool not active");
+        _updatePool(_pid);
+        if (user.amount > 0) {
+            uint256 pending = (user.amount * pool.accGangPerShare) / 1e12 - user.rewardDebt;
+            if (pending > 0) _safeGangTransfer(msg.sender, pending);
+        }
+        if (_amount > 0) {
+            IERC20(pool.lpToken).transferFrom(msg.sender, address(this), _amount);
+            user.amount += _amount;
+            pool.totalStaked += _amount;
+        }
+        user.rewardDebt = (user.amount * pool.accGangPerShare) / 1e12;
+        emit Deposit(msg.sender, _pid, _amount);
+    }
+    function withdraw(uint256 _pid, uint256 _amount) external {
+        PoolInfo storage pool = poolInfoArr[_pid];
+        UserInfo storage user = userInfoMap[_pid][msg.sender];
+        require(user.amount >= _amount, "Withdraw: amount exceeds stake");
+        _updatePool(_pid);
+        uint256 pending = (user.amount * pool.accGangPerShare) / 1e12 - user.rewardDebt;
+        if (pending > 0) _safeGangTransfer(msg.sender, pending);
+        if (_amount > 0) {
+            user.amount -= _amount;
+            pool.totalStaked -= _amount;
+            IERC20(pool.lpToken).transfer(msg.sender, _amount);
+        }
+        user.rewardDebt = (user.amount * pool.accGangPerShare) / 1e12;
+        emit Withdraw(msg.sender, _pid, _amount);
+    }
+    function harvest(uint256 _pid) external {
+        PoolInfo storage pool = poolInfoArr[_pid];
+        UserInfo storage user = userInfoMap[_pid][msg.sender];
+        _updatePool(_pid);
+        uint256 pending = (user.amount * pool.accGangPerShare) / 1e12 - user.rewardDebt;
+        require(pending > 0, "Nothing to harvest");
+        user.rewardDebt = (user.amount * pool.accGangPerShare) / 1e12;
+        _safeGangTransfer(msg.sender, pending);
+        emit Harvest(msg.sender, _pid, pending);
+    }
+    function harvestAll(uint256[] calldata _pids) external {
+        for (uint256 i = 0; i < _pids.length; i++) {
+            uint256 pid = _pids[i];
+            if (pid >= poolInfoArr.length) continue;
+            PoolInfo storage pool = poolInfoArr[pid];
+            UserInfo storage user = userInfoMap[pid][msg.sender];
+            if (user.amount == 0) continue;
+            _updatePool(pid);
+            uint256 pending = (user.amount * pool.accGangPerShare) / 1e12 - user.rewardDebt;
+            if (pending > 0) {
+                user.rewardDebt = (user.amount * pool.accGangPerShare) / 1e12;
+                _safeGangTransfer(msg.sender, pending);
+                emit Harvest(msg.sender, pid, pending);
+            }
+        }
+    }
+    function emergencyWithdraw(uint256 _pid) external {
+        PoolInfo storage pool = poolInfoArr[_pid];
+        UserInfo storage user = userInfoMap[_pid][msg.sender];
+        uint256 amount = user.amount;
+        pool.totalStaked -= amount;
+        user.amount = 0;
+        user.rewardDebt = 0;
+        IERC20(pool.lpToken).transfer(msg.sender, amount);
+        emit EmergencyWithdraw(msg.sender, _pid, amount);
+    }
+    function addPool(uint256 _allocPoint, address _lpToken, string calldata _name) external onlyOwner {
+        for (uint256 i = 0; i < poolInfoArr.length; i++) {
+            require(poolInfoArr[i].lpToken != _lpToken, "Pool already exists");
+        }
+        _massUpdatePools();
+        totalAllocPoint += _allocPoint;
+        poolInfoArr.push(PoolInfo({
+            lpToken: _lpToken, allocPoint: _allocPoint,
+            lastRewardBlock: block.number > startBlock ? block.number : startBlock,
+            accGangPerShare: 0, totalStaked: 0, isActive: true, name: _name
+        }));
+        emit PoolAdded(poolInfoArr.length - 1, _lpToken, _allocPoint, _name);
+    }
+    function setPool(uint256 _pid, uint256 _allocPoint, bool _isActive) external onlyOwner {
+        _massUpdatePools();
+        totalAllocPoint = totalAllocPoint - poolInfoArr[_pid].allocPoint + _allocPoint;
+        poolInfoArr[_pid].allocPoint = _allocPoint;
+        poolInfoArr[_pid].isActive = _isActive;
+    }
+    function setGangPerBlock(uint256 _gangPerBlock) external onlyOwner {
+        _massUpdatePools();
+        gangPerBlock = _gangPerBlock;
+    }
+    function transferOwnership(address _newOwner) external onlyOwner {
+        require(_newOwner != address(0), "Zero address");
+        owner = _newOwner;
+    }
+    function recoverToken(address _token, uint256 _amount) external onlyOwner {
+        IERC20(_token).transfer(owner, _amount);
+    }
+    function _massUpdatePools() internal {
+        for (uint256 i = 0; i < poolInfoArr.length; i++) { _updatePool(i); }
+    }
+    function _safeGangTransfer(address _to, uint256 _amount) internal {
+        uint256 bal = gangToken.balanceOf(address(this));
+        if (_amount > bal) _amount = bal;
+        if (_amount > 0) gangToken.transfer(_to, _amount);
+    }
+}`;
+
+function showStatus(msg, type) {
+  const el = document.getElementById('status');
+  el.className = 'status show ' + type;
+  el.innerHTML = msg;
+}
+
+function shortAddr(a) { return a.slice(0,6) + '…' + a.slice(-4); }
+
+async function loadAndCompile() {
+  if (compiledBytecode) return;
+  showStatus('<span class="spinner"></span>Loading compiler (one-time, ~5 seconds)…', 'loading');
+  await new Promise((resolve, reject) => {
+    if (window.solc) { resolve(); return; }
+    const s = document.createElement('script');
+    s.src = 'https://unpkg.com/solc@0.8.20/solc.js';
+    s.onload = resolve;
+    s.onerror = () => reject(new Error('Failed to load compiler. Check your internet.'));
+    document.head.appendChild(s);
+  });
+
+  showStatus('<span class="spinner"></span>Compiling GangsterChef…', 'loading');
+  const input = JSON.stringify({
+    language: 'Solidity',
+    sources: { 'GangsterChef.sol': { content: SOURCE } },
+    settings: { outputSelection: { '*': { '*': ['evm.bytecode.object'] } } }
+  });
+
+  const output = JSON.parse(window.solc.compile(input));
+  if (output.errors) {
+    const errs = output.errors.filter(e => e.severity === 'error');
+    if (errs.length > 0) throw new Error(errs[0].formattedMessage || errs[0].message);
+  }
+
+  compiledBytecode = '0x' + output.contracts['GangsterChef.sol']['GangsterChef'].evm.bytecode.object;
+}
+
+async function go() {
+  try {
+    if (!window.ethereum) {
+      showStatus('❌ No wallet detected. Open this page inside MetaMask browser.', 'error');
+      return;
+    }
+    showStatus('<span class="spinner"></span>Connecting wallet…', 'loading');
+    await window.ethereum.request({ method: 'eth_requestAccounts' });
+    provider = new ethers.BrowserProvider(window.ethereum);
+    signer = await provider.getSigner();
+    const addr = await signer.getAddress();
+    const net = await provider.getNetwork();
+    const chainId = Number(net.chainId);
+
+    document.getElementById('walletRow').classList.add('show');
+    document.getElementById('walletAddr').textContent = shortAddr(addr);
+
+    if (chainId !== 25) {
+      document.getElementById('netBadge').innerHTML = '<span class="net-bad">Wrong Network</span>';
+      showStatus('❌ Not on Cronos Mainnet. Switching…', 'error');
+      try {
+        await window.ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x19' }] });
+        go(); return;
+      } catch(e) {
+        try {
+          await window.ethereum.request({ method: 'wallet_addEthereumChain', params: [{
+            chainId: '0x19', chainName: 'Cronos Mainnet',
+            nativeCurrency: { name: 'CRO', symbol: 'CRO', decimals: 18 },
+            rpcUrls: ['https://evm.cronos.org'],
+            blockExplorerUrls: ['https://cronoscan.com']
+          }]});
+          go(); return;
+        } catch(e2) {
+          showStatus('❌ Please switch to Cronos Mainnet manually, then tap again.', 'error');
+          return;
+        }
+      }
+    }
+
+    document.getElementById('netBadge').innerHTML = '<span class="net-ok">✓ Cronos</span>';
+    document.getElementById('connectBtn').style.display = 'none';
+    document.getElementById('deployBtn').style.display = 'block';
+
+    await loadAndCompile();
+    showStatus('✅ Ready! Tap the green button to deploy.', 'success');
+
+  } catch(e) {
+    showStatus('❌ ' + (e.message || 'Failed').slice(0, 150), 'error');
+  }
+}
+
+async function deploy() {
+  const gangAddr = document.getElementById('gangAddr').value.trim();
+  const gpb = document.getElementById('gpb').value.trim();
+
+  if (!gangAddr.startsWith('0x') || gangAddr.length !== 42) {
+    showStatus('❌ Invalid GANG token address', 'error'); return;
+  }
+
+  try {
+    document.getElementById('deployBtn').disabled = true;
+
+    if (!compiledBytecode) {
+      await loadAndCompile();
+    }
+
+    showStatus('<span class="spinner"></span>Please confirm the transaction in your wallet…', 'loading');
+
+    const factory = new ethers.ContractFactory(ABI, compiledBytecode, signer);
+    const contract = await factory.deploy(gangAddr, BigInt(gpb), 0n, {
+      gasLimit: 3000000n
+    });
+
+    showStatus('<span class="spinner"></span>Transaction sent! Waiting for confirmation (~10 sec)…', 'loading');
+    await contract.waitForDeployment();
+
+    const deployed = await contract.getAddress();
+    document.getElementById('deployedAddr').textContent = deployed;
+    document.getElementById('result').classList.add('show');
+    showStatus('🎉 GangsterChef is live on Cronos Mainnet!', 'success');
+    document.getElementById('deployBtn').disabled = false;
+
+  } catch(e) {
+    const msg = e?.reason || e?.info?.error?.message || e?.message || 'Deploy failed';
+    showStatus('❌ ' + msg.slice(0, 200), 'error');
+    document.getElementById('deployBtn').disabled = false;
+  }
+}
+
+function copyAddr() {
+  const addr = document.getElementById('deployedAddr').textContent;
+  if (navigator.clipboard) {
+    navigator.clipboard.writeText(addr).then(() => {
+      document.querySelector('.copy-btn').textContent = '✅ COPIED!';
+      setTimeout(() => document.querySelector('.copy-btn').textContent = '📋 COPY CONTRACT ADDRESS', 2000);
+    });
+  } else {
+    const range = document.createRange();
+    range.selectNode(document.getElementById('deployedAddr'));
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+    document.execCommand('copy');
+    document.querySelector('.copy-btn').textContent = '✅ COPIED!';
+    setTimeout(() => document.querySelector('.copy-btn').textContent = '📋 COPY CONTRACT ADDRESS', 2000);
+  }
+}
+
+window.addEventListener('load', async () => {
+  if (window.ethereum) {
+    const accs = await window.ethereum.request({ method: 'eth_accounts' }).catch(() => []);
+    if (accs.length > 0) go();
+  }
+});
+</script>
+</body>
+</html>
